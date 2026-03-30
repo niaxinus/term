@@ -41,8 +41,9 @@ static const GdkRGBA PALETTE[16] = {
 typedef struct {
     GtkWidget   *window;
     GtkNotebook *notebook;
-    GtkWidget   *menu;        /* jobb klikk kontextusmenü */
+    GtkWidget   *menu;
     int          tab_count;
+    gboolean     copying;           /* re-entrancy guard */
 } AppData;
 
 /* előre-deklaráció */
@@ -126,11 +127,11 @@ static void on_new_tab_menu(GtkMenuItem *item, gpointer data) {
 }
 
 static GtkWidget *build_menu(AppData *app) {
-    GtkWidget *menu    = gtk_menu_new();
-    GtkWidget *copy    = gtk_menu_item_new_with_label("Másolás  (Ctrl+Shift+C)");
-    GtkWidget *paste   = gtk_menu_item_new_with_label("Beillesztés  (Ctrl+Shift+V)");
-    GtkWidget *sep1    = gtk_separator_menu_item_new();
-    GtkWidget *newtab  = gtk_menu_item_new_with_label("Új fül  (Ctrl+N)");
+    GtkWidget *menu   = gtk_menu_new();
+    GtkWidget *copy   = gtk_menu_item_new_with_label("Másolás  (Ctrl+Shift+C)");
+    GtkWidget *paste  = gtk_menu_item_new_with_label("Beillesztés  (Ctrl+Shift+V)");
+    GtkWidget *sep1   = gtk_separator_menu_item_new();
+    GtkWidget *newtab = gtk_menu_item_new_with_label("Új fül  (Ctrl+N)");
 
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), copy);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), sep1);
@@ -138,12 +139,24 @@ static GtkWidget *build_menu(AppData *app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), newtab);
 
-    g_signal_connect(copy,   "activate", G_CALLBACK(on_copy),        app);
-    g_signal_connect(paste,  "activate", G_CALLBACK(on_paste),       app);
+    g_signal_connect(copy,   "activate", G_CALLBACK(on_copy),         app);
+    g_signal_connect(paste,  "activate", G_CALLBACK(on_paste),        app);
     g_signal_connect(newtab, "activate", G_CALLBACK(on_new_tab_menu), app);
 
     gtk_widget_show_all(menu);
     return menu;
+}
+
+/* ──────────────────── globális vágólap ─────────────────────────────── */
+
+static void on_selection_changed(VteTerminal *vte, gpointer data) {
+    AppData *app = data;
+    if (app->copying) return;
+    if (vte_terminal_get_has_selection(vte)) {
+        app->copying = TRUE;
+        vte_terminal_copy_clipboard_format(vte, VTE_FORMAT_TEXT);
+        app->copying = FALSE;
+    }
 }
 
 /* ──────────────────── egér-klikk kezelő ────────────────────────────── */
@@ -214,9 +227,10 @@ static void new_tab(AppData *app) {
     vte_terminal_set_word_char_exceptions(vte, "-A-Za-z0-9,./?%&#@_~");
 
     gtk_widget_add_events(GTK_WIDGET(vte), GDK_BUTTON_PRESS_MASK);
-    g_signal_connect(vte, "realize",          G_CALLBACK(on_vte_realize),  app);
-    g_signal_connect(vte, "button-press-event", G_CALLBACK(on_button_press), app);
-    g_signal_connect(vte, "child-exited",     G_CALLBACK(on_child_exit),   app);
+    g_signal_connect(vte, "realize",            G_CALLBACK(on_vte_realize),      app);
+    g_signal_connect(vte, "button-press-event", G_CALLBACK(on_button_press),     app);
+    g_signal_connect(vte, "child-exited",       G_CALLBACK(on_child_exit),       app);
+    g_signal_connect(vte, "selection-changed",  G_CALLBACK(on_selection_changed), app);
 
     /* Scrolled window */
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
